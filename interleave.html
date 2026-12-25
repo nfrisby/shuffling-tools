@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Interleave</title>
+<meta name="claude:search" content="A phone tool for mixing 2 to 8 shuffled piles of cards into one shuffled deck. The first screen sets how many cards each pile has, by typing or by dragging a full-height picture of it level with the real pile. The second shows a table, five rows at a time, of how many cards to take from the top of each pile. Dark full-screen page. Also: shuffle helper, deck interleaver, merge shuffler.">
+<style>
+:root{color-scheme:dark;--bg:#1b1424;--cell:#2e2239;--card:#6d5a7e;--ink:#fff;--soft:#c9bdd1}
+*{box-sizing:border-box;min-width:0}
+:root{--pt:env(safe-area-inset-top,0px);--pr:env(safe-area-inset-right,0px);--pb:env(safe-area-inset-bottom,0px);--pl:env(safe-area-inset-left,0px);--t:var(--pt);--r:var(--pr);--b:var(--pb);--l:var(--pl)}
+[data-turn="1"]{--t:var(--pr);--r:var(--pb);--b:var(--pl);--l:var(--pt)}
+[data-turn="2"]{--t:var(--pb);--r:var(--pl);--b:var(--pt);--l:var(--pr)}
+[data-turn="3"]{--t:var(--pl);--r:var(--pt);--b:var(--pr);--l:var(--pb)}
+html{background:var(--bg);overflow:hidden}body{position:fixed;top:0;left:0;transform-origin:0 0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;display:flex;flex-direction:column;gap:8px;padding:calc(8px + var(--t)) calc(8px + var(--r)) var(--b) calc(8px + var(--l))}
+button{font:inherit;font-weight:700;color:var(--ink);background:var(--cell);border:0;border-radius:12px;padding:0;min-width:0;cursor:pointer;display:grid;place-items:center}
+button:disabled{opacity:.35}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<style>
+.top{flex:none;height:52px;display:flex;gap:8px;align-items:stretch}
+.top button{flex:0 0 48px;font-size:28px}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.top svg{width:28px;height:28px}
+.top #view svg{width:34px;height:34px}
+#view{touch-action:none}#view [class]{display:none}#view[data-next=in] .in,#view[data-next=out] .out{display:inline}
+#howmany{flex:1;display:grid;grid-template-columns:44px 36px 44px;justify-content:center;gap:4px}
+#howmany{align-items:stretch}#howmany>svg{place-self:center;opacity:.65}
+.top #go{flex:0 0 76px;background:#fff;color:var(--bg)}
+/* how far through the merge the rows on show will take you */
+#done{flex:1;align-self:center;height:10px;border-radius:5px;background:var(--cell);overflow:hidden}
+#done i{display:block;height:100%;width:0;background:#fff;transition:width .25s}
+/* one column for each pile, the same on both screens, in the order the piles sit on the table */
+.cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:6px}
+#counts{flex:none}
+#counts input{width:100%;height:46px;padding:0;background:var(--cell);border:0;border-radius:10px;font-family:inherit;font-size:clamp(18px,calc(80px/var(--n)),30px);font-weight:700;text-align:center;-webkit-appearance:none;appearance:none;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#piles{flex:1;min-height:0}
+.pile{position:relative;touch-action:none;cursor:ns-resize}
+.pile i{position:absolute;inset:auto 0 0;border-radius:6px 6px 0 0;background:var(--c)}
+#piles i::after{content:"";position:absolute;top:8px;left:50%;width:26px;height:5px;margin-left:-13px;border-block:2px solid var(--bg)}
+#table{flex:1;min-height:0;display:grid;grid-template-rows:repeat(5,minmax(0,1fr));gap:4px;background:none;border-radius:0;width:100%;place-items:stretch}
+.row{border-radius:12px;background:var(--cell);grid-template-rows:minmax(0,1fr);animation:in .25s}
+.row:nth-child(even){background:#241a2f}
+/* numbers are drawn as pictures that shrink to fit, so no font or text size setting can make them spill out of their row */
+.row svg{width:100%;height:100%;fill:var(--c);stroke:none;font-size:72px;font-weight:700;font-variant-numeric:tabular-nums}
+@keyframes in{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){.row,#done i{animation:none;transition:none}}
+#small{flex:none;height:clamp(48px,14%,110px);width:100%;background:none;border-radius:0;place-items:stretch}
+#small .pile{cursor:pointer}
+[hidden]{display:none!important}
+</style>
+<div class="top">
+  <button id="back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12h-3"/></svg></button>
+  <div id="howmany"><button id="less" aria-label="One pile fewer">−</button><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18"/><rect x="4" y="5" width="4" height="13" rx="1"/><rect x="10" y="12" width="4" height="6" rx="1"/><rect x="16" y="9" width="4" height="9" rx="1"/></svg><button id="more" aria-label="One more pile">+</button></div>
+  <button id="recount" aria-label="Change the counts and start again from here"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18"/><rect x="4" y="5" width="4" height="13" rx="1"/><rect x="10" y="12" width="4" height="6" rx="1"/><rect x="16" y="9" width="4" height="9" rx="1"/></svg></button>
+  <div id="done"><i></i></div>
+  <button id="view"><svg viewBox="0 0 32 32" aria-hidden="true"><path class="in" d="M3 9V3h6M23 3h6v6M29 23v6h-6M9 29H3v-6"/><path class="out" d="M9 3v6H3M29 9h-6V3M23 29v-6h6M3 23h6v6"/><rect class="in out" x="12.500" y="10.500" width="7" height="11" rx="1.500" transform="rotate(45 16 16)"/></svg></button>
+  <button id="go" aria-label="Go"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button>
+</div>
+<div id="counts" class="cols"></div>
+<div id="piles" class="cols"></div>
+<button id="table" aria-label="Next five rows" aria-live="polite"></button>
+<button id="small" class="cols" aria-label="Piles after these rows. Change the counts"></button>
+<style>
+/* number pad: the phone's own keyboard always opens at the foot of the phone, whichever way this page is turned */
+#pad{position:absolute;z-index:5;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(4,minmax(0,96px));align-content:end;gap:8px;background:var(--bg)}
+#pad button{min-height:0;height:100%;width:100%;padding:0;border-radius:14px;background:var(--cell);color:#fff;font-size:34px;font-weight:700;display:grid;place-items:center}
+#pad svg{width:34px;height:34px;display:block;fill:none;stroke:currentColor;stroke-width:2.500;stroke-linecap:round;stroke-linejoin:round}
+#pad .ok{background:#fff;color:var(--bg)}
+#pad .clear{font-size:22px}
+input.old{-webkit-text-fill-color:color-mix(in srgb,currentColor 45%,transparent)}   /* the old number, until the first digit replaces it */
+input.editing{position:relative;z-index:1;outline:3px solid #fff;outline-offset:0;border-radius:8px}
+</style>
+<div id="pad" hidden></div>
+<script>
+{
+const $=i=>document.getElementById(i), KEY='draw-merge-2', TURN='draw-merge-turn', MOST=8, ROWS=5, CARD=1.9;   // CARD: px for one bare card on a phone
+const COLORS=['#7cc4ff','#ffa02e','#ffffff','#5fdcae','#f7e463','#f0a3d8','#b7a4ff','#ff8468'];
+// n: cards in each pile. rows: the whole merge, worked out at Go; each row says how many to take from each pile, left to right.
+// page: which five rows are on show. setup: which screen. first: the counts the merge began with.
+let s={n:[120,60],rows:null,page:0,setup:true,first:null}, past=[];
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch{}};
+const go=next=>{past.push(s);past=past.slice(-200);s={...s,...next};draw()};
+const sum=a=>a.reduce((x,y)=>x+y,0);
+
+// The page's own number pad, for the counts inside `area`. It opens just below them, so tapping another count moves on to that one.
+const pad=(()=>{
+  const el=$('pad');let area,at=null,text='',typed=false;
+  const paint=()=>{if(at){at.value=text;at.classList.toggle('old',!typed)}};
+  const place=()=>{if(at){const b=document.body,p=getComputedStyle(b);el.style.cssText=`top:${area.offsetTop+area.offsetHeight+4}px;left:0;right:0;bottom:0;padding:4px ${p.paddingRight} max(8px,${p.paddingBottom}) ${p.paddingLeft}`}};
+  function close(keepIt){
+    if(!at)return;
+    const i=at,old=i.dataset.old;at=null;el.hidden=true;i.classList.remove('editing','old');
+    i.value=keepIt?text:old;
+    if(i.value!==old)i.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  function open(i){close(true);at=i;text=i.value;i.dataset.old=text;typed=false;i.classList.add('editing');el.hidden=false;place();paint()}
+  function key(k){
+    if(k==='ok')return close(true);
+    if(k==='clear'){text=at.dataset.old;typed=false}   // the old number again, dimmed: it's what ✓ would keep
+    else{text=((typed?text:'')+k).replace(/^0+(?=\d)/,'').slice(0,4);typed=true}   // the first digit replaces the old number
+    paint();
+  }
+  const pic={clear:'Clear',ok:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 13 5 5L20 6"/></svg>'};
+  for(const k of['1','2','3','4','5','6','7','8','9','clear','0','ok']){
+    const b=document.createElement('button');b.innerHTML=pic[k]||k;b.className=pic[k]?k:'';b.setAttribute('aria-label',{clear:'Clear',ok:'Done'}[k]||k);
+    b.onclick=()=>key(k);el.append(b);
+  }
+  // a tap anywhere else keeps the number and then does its usual job
+  addEventListener('pointerdown',e=>{if(at&&!el.contains(e.target)&&!(e.target.tagName==='INPUT'&&area.contains(e.target)))close(true)},true);
+  addEventListener('keydown',e=>{
+    const k=/^\d$/.test(e.key)?e.key:{Backspace:'clear',Delete:'clear',Enter:'ok'}[e.key];
+    if(at&&k){e.preventDefault();key(k)}else if(at&&e.key==='Escape')close(false);
+    else if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();open(e.target)}
+  });
+  return{paint,place,on(a){area=a;a.addEventListener('click',e=>{if(e.target.tagName==='INPUT'&&e.target!==at)open(e.target)});a.addEventListener('contextmenu',e=>e.preventDefault())}};
+})();
+
+// whole number, uniform in 0..n-1
+function rnd(n){
+  const top=2**32-2**32%n, a=new Uint32Array(1);
+  do crypto.getRandomValues(a);while(a[0]>=top);
+  return a[0]%n;
+}
+
+// Every way of interleaving the piles is equally likely, so if each pile is well shuffled the merged deck is too.
+function merge(n){
+  const o=n.flatMap((k,p)=>Array(k).fill(p));
+  for(let i=o.length-1;i>0;i--){const j=rnd(i+1);[o[i],o[j]]=[o[j],o[i]]}
+  const rows=[];let row=null,last=99;
+  for(const p of o){
+    if(p<last&&!(row&&p===last)){row=n.map(()=>0);rows.push(row)}   // back to an earlier pile: a new row
+    row[p]++;last=p;
+  }
+  return rows;
+}
+const shown=()=>s.rows.slice(s.page*ROWS,(s.page+1)*ROWS);
+// what is in each pile once the rows on show are done
+const after=()=>s.n.map((k,p)=>k-sum(s.rows.slice(0,(s.page+1)*ROWS).map(r=>r[p])));
+
+function draw(){
+  const set=s.setup, m=s.n.length;
+  lay();icon();
+  document.body.style.setProperty('--n',m);
+  for(const i of['howmany','go','counts','piles'])$(i).hidden=!set;
+  for(const i of['recount','done','table','small'])$(i).hidden=set;
+  $('back').disabled=!past.length;
+  if(set){
+    $('less').disabled=m<3;$('more').disabled=m>=MOST;
+    $('go').disabled=s.n.filter(k=>k).length<2;
+    if($('piles').children.length!==m)build(m);
+    size();
+  }else{
+    const rows=shown(), left=after(), wide=Math.max(1,...rows.flat().map(k=>String(k).length)), w=[0,64,104,150,196][wide]||240;
+    $('table').replaceChildren(...rows.map(r=>{
+      const d=document.createElement('span');d.className='row cols';
+      d.innerHTML=r.map((k,p)=>`<svg viewBox="0 0 ${w} 80" style="--c:${COLORS[p]}"><text x="${w/2}" y="66" text-anchor="middle">${k||''}</text></svg>`).join('');
+      return d;
+    }));
+    const h=$('small').clientHeight, big=Math.max(...s.n);
+    $('small').replaceChildren(...left.map((k,p)=>{
+      const d=document.createElement('span'),i=document.createElement('i');d.className='pile';d.style.setProperty('--c',COLORS[p]);i.style.height=(k?Math.max(2,h*k/big):0)+'px';d.append(i);return d;
+    }));
+    $('done').firstChild.style.width=100*(1-sum(left)/sum(s.n))+'%';
+  }
+  pad.paint();save();
+}
+
+// setup screen: drag a pile level with the real one, or tap its count to type it
+let scale=CARD;
+function size(){
+  scale=Math.min(CARD,$('piles').clientHeight/Math.max(...s.n,1));
+  s.n.forEach((k,p)=>{
+    const d=$('piles').children[p];d.firstChild.style.height=Math.max(3,k*scale)+'px';d.setAttribute('aria-valuenow',k);
+    const c=$('counts').children[p];if(+c.value!==k||c.value==='')c.value=k;
+  });
+}
+// a changed count starts a new merge from here
+const count=(p,k)=>{s.n=s.n.map((x,i)=>i===p?k:x);s.rows=null};
+function build(m){
+  $('counts').replaceChildren(...s.n.map((k,p)=>{
+    const c=document.createElement('input');c.type='button';c.style.color=COLORS[p];c.setAttribute('aria-label','Cards in pile '+(p+1));
+    c.onchange=()=>{count(p,Math.min(9999,Math.max(0,Math.round(+c.value)||0)));draw()};
+    return c;
+  }));
+  $('piles').replaceChildren(...s.n.map((k,p)=>{
+    const d=document.createElement('div');d.className='pile';d.append(document.createElement('i'));d.style.setProperty('--c',COLORS[p]);
+    d.setAttribute('role','slider');d.setAttribute('aria-label','Height of pile '+(p+1));d.setAttribute('aria-valuemin',0);
+    let by=0;   // the scale stays put during a drag
+    const put=e=>{
+      const r=d.getBoundingClientRect(), up=[r.bottom-e.clientY,e.clientX-r.left,e.clientY-r.top,r.right-e.clientX][turn], h=d.clientHeight, k=Math.round(Math.min(h,Math.max(0,up))/by);
+      if(k!==s.n[p]){count(p,k);d.firstChild.style.height=Math.max(3,k*by)+'px';$('counts').children[p].value=k}
+    };
+    d.onpointerdown=e=>{if(by)return;by=scale;try{d.setPointerCapture(e.pointerId)}catch{}put(e)};
+    d.onpointermove=e=>{if(by)put(e)};
+    d.onpointerup=d.onpointercancel=()=>{by=0;draw()};
+    return d;
+  }));
+}
+$('more').onclick=()=>go({n:[...s.n,s.n.at(-1)],rows:null});
+$('less').onclick=()=>go({n:s.n.slice(0,-1),rows:null});
+$('go').onclick=()=>{
+  if(s.rows)go({setup:false,page:s.page+1,n:s.full});   // counts left alone: carry on where the merge was
+  else go({setup:false,rows:merge(s.n),page:0,first:s.first||s.n});
+  awake();
+};
+// table screen: tap the table for the next rows, or the small piles to correct the counts
+const more=()=>(s.page+1)*ROWS<s.rows.length;
+$('table').onclick=()=>{
+  if(more())go({page:s.page+1});
+  else go({setup:true,n:s.first,rows:null,first:null});   // done: ready for next time
+  awake();
+};
+$('small').onclick=$('recount').onclick=()=>{
+  const k=after();
+  if(more())go({setup:true,full:s.n,n:k});
+  else go({setup:true,n:s.first,rows:null,first:null});
+};
+$('back').onclick=()=>{if(past.length){s=past.pop();draw()}};
+
+// turn: quarter turns clockwise, 0 to 3. The whole page is turned, whatever the phone's own auto-rotate does.
+let turn=0;try{turn=(+localStorage.getItem(TURN)||0)%4}catch{}
+function lay(){
+  const w=innerWidth, h=innerHeight, b=document.body, side=turn%2;
+  document.documentElement.dataset.turn=turn;
+  b.style.width=(side?h:w)+'px';b.style.height=(side?w:h)+'px';
+  b.style.transform=['none',`translate(${w}px,0) rotate(90deg)`,`translate(${w}px,${h}px) rotate(180deg)`,`translate(0,${h}px) rotate(270deg)`][turn];
+}
+function rotate(by){turn=(turn+by)%4;try{localStorage.setItem(TURN,turn)}catch{}lay();icon();draw()}
+addEventListener('resize',()=>{lay();draw();pad.place()});
+pad.on($('counts'));
+
+// keep the screen on where the browser allows it, since both hands are busy
+let lock=null;
+async function awake(){if(!lock||lock.released)try{lock=await navigator.wakeLock.request('screen')}catch{}}
+
+// full screen needs a tap to start; the back gesture or Esc also ends it
+const isFull=()=>!!document.fullscreenElement;
+// One button: a tap goes in and out of full screen, a hold turns the page, a quarter for each half second or so.
+// The turn is kept when the phone drops out of full screen, so one tap puts everything back.
+function icon(){
+  $('view').dataset.next=isFull()?'out':'in';
+  $('view').setAttribute('aria-label',(isFull()?'Leave full screen':'Full screen')+'. Hold to turn the page');
+}
+let hold=0, spun=false;
+const spin=()=>{spun=true;rotate(1);hold=setTimeout(spin,800)};
+$('view').onpointerdown=e=>{spun=false;clearTimeout(hold);hold=setTimeout(spin,500);try{$('view').setPointerCapture(e.pointerId)}catch{}};
+$('view').onpointerup=$('view').onpointercancel=()=>clearTimeout(hold);
+$('view').oncontextmenu=e=>e.preventDefault();
+$('view').onclick=async()=>{
+  if(spun){spun=false;return}
+  try{await(isFull()?document.exitFullscreen():document.documentElement.requestFullscreen({navigationUI:'hide'}))}
+  catch{}
+};
+document.addEventListener('fullscreenchange',()=>{lay();icon();draw()});
+
+try{const k=JSON.parse(localStorage.getItem(KEY));if(Array.isArray(k?.n)&&k.n.length>1&&k.n.length<=MOST&&(k.setup||Array.isArray(k.rows)))s=k}catch{}
+draw();
+}
+</script>
+</body>
+</html>

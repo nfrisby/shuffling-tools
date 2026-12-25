@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Grid</title>
+<meta name="claude:search" content="A phone tool for drawing at random from a small deck without shuffling, such as a player deck in a deck-building game. One screen: steppers for the rows, columns and number of cards, a picture of the face-down piles, and 1 and 5 buttons that pick that many undrawn cards and show which pile and how deep. Dark full-screen page. Also: shuffle-free draw, random card picker, deck builder shuffler.">
+<style>
+:root{color-scheme:dark;--bg:#1b1424;--cell:#2e2239;--card:#6d5a7e;--ink:#fff;--soft:#c9bdd1}
+*{box-sizing:border-box;min-width:0}
+:root{--pt:env(safe-area-inset-top,0px);--pr:env(safe-area-inset-right,0px);--pb:env(safe-area-inset-bottom,0px);--pl:env(safe-area-inset-left,0px);--t:var(--pt);--r:var(--pr);--b:var(--pb);--l:var(--pl)}
+[data-turn="1"]{--t:var(--pr);--r:var(--pb);--b:var(--pl);--l:var(--pt)}
+[data-turn="2"]{--t:var(--pb);--r:var(--pl);--b:var(--pt);--l:var(--pr)}
+[data-turn="3"]{--t:var(--pl);--r:var(--pt);--b:var(--pr);--l:var(--pb)}
+html{background:var(--bg);overflow:hidden}body{position:fixed;top:0;left:0;transform-origin:0 0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;display:flex;flex-direction:column;gap:10px;padding:calc(12px + var(--t)) calc(12px + var(--r)) calc(12px + var(--b)) calc(12px + var(--l))}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--cell);border:0;border-radius:12px;min-height:48px;padding:0 14px;cursor:pointer}
+button:disabled{opacity:.35}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<style>
+#set{flex:none;display:flex;justify-content:space-between;gap:8px}
+.step{--w:min(40px,9.2vw);display:grid;grid-template-columns:var(--w) 28px var(--w);justify-items:center;align-items:center}
+.step:last-child{grid-template-columns:var(--w) 60px var(--w)}
+.step button{width:100%;min-height:60px;padding:0;font-size:24px}
+.step label{display:grid;justify-items:center;gap:3px}
+.step input{width:100%;height:30px;padding:0;background:none;border:0;border-radius:6px;color:var(--ink);font-family:inherit;font-size:25px;font-weight:700;text-align:center;-webkit-appearance:none;appearance:none;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.step svg{width:22px;height:22px;color:var(--soft)}
+#grid{flex:1;min-height:0;display:grid;gap:8px}
+.cell{background:var(--cell);border-radius:10px;padding:8px;display:grid;place-items:center;overflow:hidden}
+.cell.none{opacity:.35}
+.pile{display:flex;flex-direction:column;gap:var(--gap);width:min(86%,120px);max-height:100%;min-height:0}
+.pile i{flex:none;height:var(--bar);border-radius:min(3px,calc(var(--bar)/3));background:var(--card)}
+.pile i.add{background:#7cc4ff}.pile i.off{background:#e07b00;position:relative}
+/* struck through: dark across the card, and out past both ends in the card's own color */
+.pile i.off::after{content:"";position:absolute;inset:50% -7px auto;height:max(1px,calc(var(--bar)*.2));transform:translateY(-50%);background:linear-gradient(90deg,#e07b00 7px,var(--bg) 7px calc(100% - 7px),#e07b00 calc(100% - 7px))}
+/* white, blue and orange stay apart in every common color blindness, and in gray */
+.pile i.pick{background:#fff;position:relative;z-index:1}
+.pile b{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font:700 14px/16px "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;color:var(--bg)}
+/* bars too thin to hold a number: it sits in a white tab, each in its own column so close ones stay readable */
+.thin .pile b{left:calc(10% + var(--n)*20%);min-width:16px;padding:0 1px;height:16px;border-radius:3px;background:#fff;text-align:center}
+#bar{flex:none;display:flex;gap:8px}
+#bar button{flex:0 0 52px}#bar #one,#bar #five{flex:1}
+#view [class]{display:none}#view[data-next=in] .in,#view[data-next=out] .out{display:inline}#view{touch-action:none}#bar #view svg{width:36px;height:36px}
+
+#bar button{min-height:72px;padding:0;font-size:34px;font-weight:700;display:grid;place-items:center}
+#bar svg{width:28px;height:28px}
+/* drains while the marks show; when it is empty they clear, and Undo then means "show them again" */
+#undo{position:relative}
+#bar #ring{position:absolute;inset:0;margin:auto;width:48px;height:48px;transform:rotate(-90deg);visibility:hidden}
+#ring circle{stroke-dasharray:100;stroke-width:2.500;stroke-linecap:butt}
+#bar #ring.on{visibility:visible}#ring.on circle{animation:drain var(--show) linear forwards}
+@keyframes drain{to{stroke-dashoffset:100}}
+#new.due{background:#fff;color:var(--bg)}
+</style>
+<div id="set">
+  <div class="step"><button data-k="rows" data-d="-1" aria-label="Fewer rows">−</button><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg><button data-k="rows" data-d="1" aria-label="More rows">+</button></div>
+  <div class="step"><button data-k="cols" data-d="-1" aria-label="Fewer columns">−</button><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v18M12 3v18M19 3v18"/></svg><button data-k="cols" data-d="1" aria-label="More columns">+</button></div>
+  <div class="step"><button data-k="cards" data-d="-1" aria-label="Fewer cards">−</button><label><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="11" height="15" rx="2"/><path d="M7.500 3.500H18a2 2 0 0 1 2 2V18"/></svg><input id="cards" type="button" aria-label="Cards"></label><button data-k="cards" data-d="1" aria-label="More cards">+</button></div>
+</div>
+<div id="grid"></div>
+<div id="bar">
+  <button id="undo" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12h-3"/></svg><svg id="ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21.500" pathLength="100"/></svg></button>
+  <button id="one" aria-label="Draw 1">1</button>
+  <button id="five" aria-label="Draw 5">5</button>
+  <button id="view"><svg viewBox="0 0 32 32" aria-hidden="true"><path class="in" d="M3 9V3h6M23 3h6v6M29 23v6h-6M9 29H3v-6"/><path class="out" d="M9 3v6H3M29 9h-6V3M23 29v-6h6M3 23h6v6"/><rect class="in out" x="12.500" y="10.500" width="7" height="11" rx="1.500" transform="rotate(45 16 16)"/></svg></button>
+  <button id="new" aria-label="Full piles again"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 3v5.500h-5.500"/></svg></button>
+</div>
+<style>
+/* number pad: the phone's own keyboard always opens at the foot of the phone, whichever way this page is turned */
+#pad{position:absolute;z-index:5;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(4,minmax(0,96px));align-content:end;gap:8px;background:var(--bg)}
+#pad button{min-height:0;height:100%;width:100%;padding:0;border-radius:14px;background:var(--cell);color:#fff;font-size:34px;font-weight:700;display:grid;place-items:center}
+#pad svg{width:34px;height:34px;display:block;fill:none;stroke:currentColor;stroke-width:2.500;stroke-linecap:round;stroke-linejoin:round}
+#pad .ok{background:#fff;color:var(--bg)}
+#pad .clear{font-size:22px}
+input.old{-webkit-text-fill-color:color-mix(in srgb,currentColor 45%,transparent)}   /* the old number, until the first digit replaces it */
+input.editing{position:relative;z-index:1;outline:3px solid #fff;outline-offset:0;border-radius:8px}
+</style>
+<div id="pad" hidden></div>
+<script>
+{
+const $=i=>document.getElementById(i), KEY='draw-grid-5', TURN='draw-grid-turn', /* 9999 only stops a typing slip from freezing the phone */ LIM={rows:6,cols:6,cards:9999};
+// piles: the cards on the table, top card first. drawn, added, off: what the latest action marked, still shown in place.
+// gone: cards drawn before that. next: the next new card's name. fresh: a full, untouched layout. turnNo: which action this is.
+let s={rows:2,cols:3,piles:[],drawn:[],added:[],off:[],gone:0,next:0,fresh:true,turnNo:0}, past=[];
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({s,past}))}catch{}};
+const keep=()=>{past.push(structuredClone(s));past=past.slice(-40)};
+
+// The page's own number pad, for the counts inside `area`. It opens just below them, so tapping another count moves on to that one.
+const pad=(()=>{
+  const el=$('pad');let area,at=null,text='',typed=false;
+  const paint=()=>{if(at){at.value=text;at.classList.toggle('old',!typed)}};
+  const place=()=>{if(at){const b=document.body,p=getComputedStyle(b);el.style.cssText=`top:${area.offsetTop+area.offsetHeight+4}px;left:0;right:0;bottom:0;padding:4px ${p.paddingRight} max(8px,${p.paddingBottom}) ${p.paddingLeft}`}};
+  function close(keepIt){
+    if(!at)return;
+    const i=at,old=i.dataset.old;at=null;el.hidden=true;i.classList.remove('editing','old');
+    i.value=keepIt?text:old;
+    if(i.value!==old)i.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  function open(i){close(true);at=i;text=i.value;i.dataset.old=text;typed=false;i.classList.add('editing');el.hidden=false;place();paint()}
+  function key(k){
+    if(k==='ok')return close(true);
+    if(k==='clear'){text=at.dataset.old;typed=false}   // the old number again, dimmed: it's what ✓ would keep
+    else{text=((typed?text:'')+k).replace(/^0+(?=\d)/,'').slice(0,4);typed=true}   // the first digit replaces the old number
+    paint();
+  }
+  const pic={clear:'Clear',ok:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 13 5 5L20 6"/></svg>'};
+  for(const k of['1','2','3','4','5','6','7','8','9','clear','0','ok']){
+    const b=document.createElement('button');b.innerHTML=pic[k]||k;b.className=pic[k]?k:'';b.setAttribute('aria-label',{clear:'Clear',ok:'Done'}[k]||k);
+    b.onclick=()=>key(k);el.append(b);
+  }
+  // a tap anywhere else keeps the number and then does its usual job
+  addEventListener('pointerdown',e=>{if(at&&!el.contains(e.target)&&!(e.target.tagName==='INPUT'&&area.contains(e.target)))close(true)},true);
+  addEventListener('keydown',e=>{
+    const k=/^\d$/.test(e.key)?e.key:{Backspace:'clear',Delete:'clear',Enter:'ok'}[e.key];
+    if(at&&k){e.preventDefault();key(k)}else if(at&&e.key==='Escape')close(false);
+    else if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();open(e.target)}
+  });
+  return{paint,place,on(a){area=a;a.addEventListener('click',e=>{if(e.target.tagName==='INPUT'&&e.target!==at)open(e.target)});a.addEventListener('contextmenu',e=>e.preventDefault())}};
+})();
+
+// whole number, uniform in 0..n-1
+function rnd(n){
+  const top=2**32-2**32%n, a=new Uint32Array(1);
+  do crypto.getRandomValues(a);while(a[0]>=top);
+  return a[0]%n;
+}
+// Deal one card to a pile, top row first, left to right, then round again on top.
+function fill(n){
+  const piles=Array.from({length:s.rows*s.cols},()=>[]);
+  for(let i=0;i<n;i++)piles[i%piles.length].unshift(i);
+  Object.assign(s,{piles,drawn:[],added:[],off:[],gone:0,next:n,fresh:true});
+}
+// the cards still there to draw or remove, pile by pile
+function live(){const x=new Set([...s.drawn,...s.off]);return s.piles.map(p=>p.filter(i=>!x.has(i)))}
+const left=()=>s.piles.reduce((n,p)=>n+p.length,0)-s.drawn.length-s.off.length;
+const total=()=>s.gone+s.drawn.length+left();   // the size of the deck, drawn cards included
+
+// Each tap picks from the undrawn cards then and there, so undoing never replays or reveals a pick.
+function take(k){
+  const o=live().flat();
+  for(k=Math.min(k,o.length);k--;){const j=rnd(o.length);s.drawn.push(o[j]);o[j]=o.at(-1);o.pop()}
+}
+// Adding and removing cancel out while their marks still show, latest first. Beyond that:
+// a new card goes on the first of the piles that have the fewest cards now.
+function add(k){
+  for(;k&&s.off.length;k--)s.off.pop();
+  const n=live().map(p=>p.length);
+  for(;k--;){const c=n.indexOf(Math.min(...n));n[c]++;s.piles[c].unshift(s.next);s.added.push(s.next++)}
+}
+// A card comes off the last of the piles that have the most cards now.
+function remove(k){
+  for(;k;k--){
+    const i=s.added.findLast(i=>!s.drawn.includes(i));   // one drawn meanwhile stays
+    if(i===undefined)break;
+    s.added=s.added.filter(x=>x!==i);s.piles=s.piles.map(p=>p.filter(x=>x!==i));
+  }
+  const o=live();
+  for(;k-->0&&left()&&total()>1;){
+    const n=o.map(p=>p.length);s.off.push(o[n.lastIndexOf(Math.max(...n))].shift());
+  }
+}
+// turn: quarter turns clockwise, 0 to 3. The whole page is turned, whatever the phone's own auto-rotate does.
+let turn=0;try{turn=(+localStorage.getItem(TURN)||0)%4}catch{}
+function lay(){
+  const w=innerWidth, h=innerHeight, b=document.body, side=turn%2;
+  document.documentElement.dataset.turn=turn;
+  b.style.width=(side?h:w)+'px';b.style.height=(side?w:h)+'px';
+  b.style.transform=['none',`translate(${w}px,0) rotate(90deg)`,`translate(${w}px,${h}px) rotate(180deg)`,`translate(0,${h}px) rotate(270deg)`][turn];
+}
+function rotate(by){turn=(turn+by)%4;try{localStorage.setItem(TURN,turn)}catch{}lay();draw();icon()}
+
+function draw(){
+  const nth=new Map(s.drawn.map((i,n)=>[i,n])), added=new Set(s.added), off=new Set(s.off), size=total();
+  $('cards').value=size;
+  $('grid').style.gridTemplate=`repeat(${s.rows},minmax(0,1fr))/repeat(${s.cols},minmax(0,1fr))`;
+  // thin the bars just enough for the tallest pile to fit its cell
+  const room=($('grid').clientHeight-8*(s.rows-1))/s.rows-16, unit=Math.min(21,room/Math.max(Math.ceil(size/s.piles.length),...s.piles.map(p=>p.length)));
+  $('grid').style.setProperty('--bar',unit*.76+'px');$('grid').style.setProperty('--gap',unit*.24+'px');
+  $('grid').classList.toggle('thin',unit*.76<14);
+  $('cards').style.fontSize=size>999?'18px':size>99?'22px':'';
+  $('grid').replaceChildren(...s.piles.map((p,c)=>{
+    const d=document.createElement('div'), pile=document.createElement('div'), say=[];
+    d.className='cell'+(p.length?'':' none');pile.className='pile';
+    p.forEach((i,n)=>{
+      const x=document.createElement('i'), spot=`card ${n+1} from the top`;
+      if(nth.has(i)){
+        x.className='pick';say.push(`take ${spot} as number ${nth.get(i)+1}`);
+        const b=document.createElement('b');b.textContent=nth.get(i)+1;b.style.setProperty('--n',nth.get(i)%5);x.append(b);
+      }else if(off.has(i)){x.className='off';say.push('remove '+spot)}
+      else if(added.has(i)){x.className='add';say.push('add '+spot)}
+      pile.append(x);
+    });
+    d.append(pile);d.setAttribute('role','img');
+    d.setAttribute('aria-label',`Row ${Math.floor(c/s.cols)+1}, column ${c%s.cols+1}: ${say.join(', ')||p.length+' cards'}`);
+    return d;
+  }));
+  $('one').disabled=$('five').disabled=!left();
+  $('undo').disabled=!past.length;$('new').disabled=s.fresh;
+  document.querySelector('[data-k=cards][data-d="-1"]').disabled=!left()||size<2;
+  $('new').classList.toggle('due',!left());
+  pad.paint();save();clearLater();
+}
+
+// Drawing, adding and removing all work alike. Within 2 seconds of the last tap they join it: everything stays marked and
+// the numbers carry on. After that, the last action is taken as done: its cards are in place or gone, and the marks go.
+const QUICK=2000, SHOW=30000;
+let t=-1e9, timer=0;
+// take the last action as done
+function settle(){
+  const o=live();s.gone+=s.drawn.length;
+  Object.assign(s,{piles:o,drawn:[],added:[],off:[],turnNo:s.turnNo+1});
+}
+// Marks clear by themselves after 30 seconds. That is a step of its own, so one Undo shows them again.
+function clearLater(){
+  const ring=$('ring');
+  clearTimeout(timer);ring.classList.remove('on');
+  if(!(s.drawn.length+s.added.length+s.off.length))return;
+  timer=setTimeout(()=>{keep();settle();draw()},SHOW);
+  ring.style.setProperty('--show',SHOW+'ms');ring.getBoundingClientRect();ring.classList.add('on');   // measuring it restarts the ring
+}
+function act(e,what,k){
+  keep();
+  if(e.timeStamp-t>=QUICK)settle();
+  t=e.timeStamp;s.fresh=false;what(k);draw();
+}
+$('one').onclick=e=>act(e,take,1);
+$('five').onclick=e=>act(e,take,5);
+$('new').onclick=()=>{keep();fill(total());t=-1e9;draw()};
+$('undo').onclick=e=>{
+  const n=s.turnNo;if(past.length)s=past.pop();
+  t=s.turnNo===n?e.timeStamp:-1e9;   // undoing part of an action leaves it open to add to
+  draw();
+};
+// More or fewer cards never disturb the piles. Another number of rows or columns needs a new deal.
+function set(e,k,v){
+  v=Math.min(LIM[k],Math.max(1,Math.round(v)||1));
+  const d=v-(k==='cards'?total():s[k]);
+  if(!d)return draw();
+  if(k==='cards')return act(e,d>0?add:remove,Math.abs(d));
+  keep();const n=total();s[k]=v;fill(n);t=-1e9;draw();
+}
+$('set').onclick=e=>{const b=e.target.closest('button');if(b){const k=b.dataset.k;set(e,k,(k==='cards'?total():s[k])+ +b.dataset.d)}};
+$('cards').onchange=e=>set(e,'cards',+e.target.value);
+pad.on($('set'));
+
+addEventListener('resize',()=>{lay();draw();pad.place()});
+
+// full screen needs a tap to start; the back gesture or Esc also ends it
+const isFull=()=>!!document.fullscreenElement;
+// One button: a tap goes in and out of full screen, a hold turns the page, a quarter for each half second or so.
+// The turn is kept when the phone drops out of full screen, so one tap puts everything back.
+function icon(){
+  $('view').dataset.next=isFull()?'out':'in';
+  $('view').setAttribute('aria-label',(isFull()?'Leave full screen':'Full screen')+'. Hold to turn the page');
+}
+let hold=0, spun=false;
+const spin=()=>{spun=true;rotate(1);hold=setTimeout(spin,800)};
+$('view').onpointerdown=e=>{spun=false;clearTimeout(hold);hold=setTimeout(spin,500);try{$('view').setPointerCapture(e.pointerId)}catch{}};
+$('view').onpointerup=$('view').onpointercancel=()=>clearTimeout(hold);
+$('view').oncontextmenu=e=>e.preventDefault();
+$('view').onclick=async()=>{
+  if(spun){spun=false;return}
+  try{await(isFull()?document.exitFullscreen():document.documentElement.requestFullscreen({navigationUI:'hide'}))}
+  catch{}
+};
+document.addEventListener('fullscreenchange',()=>{lay();draw();icon()});
+
+const ok=k=>k&&k.rows>=1&&k.rows<=LIM.rows&&k.cols>=1&&k.cols<=LIM.cols&&Array.isArray(k.piles)&&k.piles.length===k.rows*k.cols&&[k.drawn,k.added,k.off].every(Array.isArray);
+function boot(d){
+  lay();icon();
+  let k=d?.s?d:null;
+  if(!k)try{k=JSON.parse(localStorage.getItem(KEY))}catch{}
+  if(ok(k?.s)){s={added:0,...k.s};past=(k.past||[]).filter(ok)}else fill(10);
+  draw();
+}
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({s,past}));
+hot?.ready?hot.ready(boot):boot(hot?.data??{});
+}
+</script>
+</body>
+</html>
